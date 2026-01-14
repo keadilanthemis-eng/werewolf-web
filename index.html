@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Werewolf GC Clan</title>
+
+<style>
+*{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,system-ui}
+body{
+margin:0;height:100vh;
+background:
+radial-gradient(circle at 20% 20%, #bcd7ff, transparent 45%),
+radial-gradient(circle at 80% 30%, #ffd6f3, transparent 45%),
+radial-gradient(circle at 50% 80%, #e6f0ff, transparent 45%);
+display:flex;justify-content:center;align-items:center;
+}
+body.night{
+background:linear-gradient(120deg,#020617,#0f172a);
+color:#fff;
+}
+.glass{
+width:94%;max-width:420px;
+padding:18px;border-radius:22px;
+background:rgba(255,255,255,.4);
+backdrop-filter:blur(22px);
+box-shadow:0 20px 50px rgba(0,0,0,.15);
+}
+input,button{
+width:100%;padding:14px;margin-top:10px;
+border:none;border-radius:14px;font-size:15px;
+}
+button{background:#fff;font-weight:600;cursor:pointer}
+.primary{background:#000;color:#fff}
+.hidden{display:none}
+.player{
+padding:12px;margin-top:6px;border-radius:14px;
+background:rgba(255,255,255,.6);
+cursor:pointer;
+}
+.chat{
+height:180px;overflow:auto;margin-top:10px;
+border-radius:14px;padding:10px;
+background:rgba(255,255,255,.55);
+}
+.popup{
+position:fixed;inset:0;
+background:rgba(0,0,0,.35);
+display:none;justify-content:center;align-items:center;
+z-index:999;
+}
+.popup .box{
+width:85%;max-width:320px;
+padding:18px;border-radius:22px;
+background:rgba(255,255,255,.5);
+backdrop-filter:blur(25px);
+text-align:center;
+}
+.big{font-size:42px}
+</style>
+</head>
+
+<body>
+
+<div class="glass" id="home">
+<h1>🐺 Werewolf</h1>
+<input id="nameInput" placeholder="Nama kamu">
+<button onclick="createRoom()">➕ Buat Room</button>
+<input id="codeInput" placeholder="Kode Room">
+<button onclick="joinRoom()">🚪 Join Room</button>
+<p style="text-align:center;font-size:12px;opacity:.6">by : haje</p>
+</div>
+
+<div class="glass hidden" id="room">
+<h2 id="roomCode"></h2>
+<h3 id="phase">🌤️ SIANG</h3>
+
+<div id="players"></div>
+
+<div class="chat" id="chat"></div>
+<input id="chatInput" placeholder="Ketik pesan...">
+<button onclick="sendChat()">💬 KIRIM</button>
+
+<button id="skillBtn" class="hidden" onclick="useSkill()">✨ SKILL</button>
+<button id="roleBtn" class="primary hidden" onclick="takeRole()">🎭 AMBIL ROLE</button>
+<button id="phaseBtn" class="hidden" onclick="togglePhase()">⏭️ GANTI WAKTU</button>
+</div>
+
+<div class="popup" id="popup">
+<div class="box">
+<div class="big" id="popEmoji">✨</div>
+<h3 id="popTitle"></h3>
+<div id="popDesc"></div>
+<button onclick="popup.style.display='none'">OK</button>
+</div>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+
+<script>
+firebase.initializeApp({
+  apiKey: "AIzaSyC9PiXwoZAvDdHfpgHv30upUUngvTA_vmY",
+  authDomain: "werewolf-bceff.firebaseapp.com",
+  databaseURL: "https://werewolf-bceff-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "werewolf-bceff",
+  storageBucket: "werewolf-bceff.firebasestorage.app",
+  messagingSenderId: "501031199908",
+  appId: "1:501031199908:web:cab9f010bf1d4d48f7f231"
+});
+
+const db = firebase.database();
+
+let roomCode="", myName="", host=false;
+let myRole=null, roleTaken=false;
+let phase="day";
+
+const ROLE={
+ Werewolf:{team:"wolf"},
+ Seer:{team:"vill"},
+ Doctor:{team:"vill"},
+ Witch:{team:"vill"},
+ Bodyguard:{team:"vill"},
+ Villager:{team:"vill"}
+};
+const ROLES=Object.keys(ROLE);
+
+const genCode=()=>Math.random().toString(36).substr(2,5).toUpperCase();
+
+function createRoom(){
+ myName=nameInput.value.trim();
+ if(!myName) return alert("Isi nama");
+ host=true;
+ roomCode=genCode();
+ db.ref("rooms/"+roomCode).set({phase:"day",night:{kill:null,protect:null}});
+ enterRoom();
+}
+
+function joinRoom(){
+ myName=nameInput.value.trim();
+ roomCode=codeInput.value.trim().toUpperCase();
+ if(!myName||!roomCode) return alert("Isi lengkap");
+ enterRoom();
+}
+
+function enterRoom(){
+ home.classList.add("hidden");
+ room.classList.remove("hidden");
+ roomCodeEl.innerText="ROOM "+roomCode;
+
+ db.ref(`rooms/${roomCode}/players/${myName}`).set({alive:true,role:null});
+
+ db.ref(`rooms/${roomCode}/players`).on("value",snap=>{
+  players.innerHTML="";
+  snap.forEach(p=>{
+   if(!p.val().alive) return;
+   const d=document.createElement("div");
+   d.className="player";
+   d.innerText=p.key;
+   d.onclick=()=>playerClick(p.key);
+   players.appendChild(d);
+  });
+ });
+
+ db.ref(`rooms/${roomCode}/chat`).on("child_added",s=>{
+  chat.innerHTML+=`<div>${s.val()}</div>`;
+  chat.scrollTop=9999;
+ });
+
+ db.ref(`rooms/${roomCode}/phase`).on("value",s=>{
+  phase=s.val();
+  phaseText.innerText=phase==="night"?"🌙 MALAM":"🌤️ SIANG";
+  document.body.classList.toggle("night",phase==="night");
+  skillBtn.classList.toggle("hidden",!(phase==="night" && myRole));
+ });
+
+ roleBtn.classList.remove("hidden");
+ if(host) phaseBtn.classList.remove("hidden");
+}
+
+function takeRole(){
+ if(roleTaken) return;
+ roleTaken=true;
+ myRole=ROLES[Math.floor(Math.random()*ROLES.length)];
+ db.ref(`rooms/${roomCode}/players/${myName}/role`).set(myRole);
+ show("🎭","ROLE KAMU",myRole);
+ roleBtn.classList.add("hidden");
+}
+
+function sendChat(){
+ if(!chatInput.value) return;
+ db.ref(`rooms/${roomCode}/chat`).push(`${myName}: ${chatInput.value}`);
+ chatInput.value="";
+}
+
+function togglePhase(){
+ if(!host) return;
+ if(phase==="day") db.ref(`rooms/${roomCode}/night`).set({kill:null,protect:null});
+ db.ref(`rooms/${roomCode}/phase`).set(phase==="day"?"night":"day");
+ if(phase==="night") setTimeout(resolveNight,800);
+}
+
+function playerClick(target){
+ if(phase!=="night") return;
+ const night=db.ref(`rooms/${roomCode}/night`);
+
+ if(myRole==="Werewolf"){
+  night.update({kill:target});
+  push(`🐺 ${myName} memilih ${target}`);
+ }
+ if(myRole==="Doctor"){
+  night.update({protect:target});
+  push(`💉 ${myName} melindungi ${target}`);
+ }
+ if(myRole==="Seer"){
+  db.ref(`rooms/${roomCode}/players/${target}/role`)
+   .once("value",s=>show("🔮","HASIL CEK",`${target} adalah ${s.val()}`));
+ }
+}
+
+function resolveNight(){
+ db.ref(`rooms/${roomCode}/night`).once("value",s=>{
+  const {kill,protect}=s.val()||{};
+  if(kill && kill!==protect){
+   db.ref(`rooms/${roomCode}/players/${kill}/alive`).set(false);
+   push(`☠️ ${kill} ditemukan tewas`);
+  }else push("🌅 Tidak ada yang mati");
+  checkWin();
+ });
+}
+
+function checkWin(){
+ db.ref(`rooms/${roomCode}/players`).once("value",snap=>{
+  let wolf=0,vill=0;
+  snap.forEach(p=>{
+   if(!p.val().alive) return;
+   ROLE[p.val().role]?.team==="wolf"?wolf++:vill++;
+  });
+  if(wolf===0) show("🏆","VILLAGER MENANG","Semua werewolf mati");
+  if(wolf>=vill && wolf>0) show("🏆","WEREWOLF MENANG","Desa dikuasai");
+ });
+}
+
+function useSkill(){ show("✨","SKILL","Klik player"); }
+function push(t){ db.ref(`rooms/${roomCode}/chat`).push(t); }
+function show(e,t,d){
+ popEmoji.innerText=e;
+ popTitle.innerHTML=t;
+ popDesc.innerHTML=d;
+ popup.style.display="flex";
+}
+
+const home=document.getElementById("home");
+const room=document.getElementById("room");
+const players=document.getElementById("players");
+const chat=document.getElementById("chat");
+const chatInput=document.getElementById("chatInput");
+const roomCodeEl=document.getElementById("roomCode");
+const phaseText=document.getElementById("phase");
+const roleBtn=document.getElementById("roleBtn");
+const phaseBtn=document.getElementById("phaseBtn");
+const skillBtn=document.getElementById("skillBtn");
+const popup=document.getElementById("popup");
+const popEmoji=document.getElementById("popEmoji");
+const popTitle=document.getElementById("popTitle");
+const popDesc=document.getElementById("popDesc");
+const nameInput=document.getElementById("nameInput");
+const codeInput=document.getElementById("codeInput");
+</script>
+
+</body>
+</html>
